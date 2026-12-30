@@ -22,10 +22,15 @@ static void reset_edges(void) {
 }
 
 static void probe(void) {
-    if(!search.profile)search.peak=next_peak(search.power);
+    if(search.profile==FIRST_AUTO)search.peak=next_peak(search.power);
     peak_t p=search.peak;
     if(!p.khz){stop_radio(8);return;}
     if(!tune_rx(p.khz,search.profile)){stop_radio(1);return;}
+    gain_start(&gain,p.dbm,esp_timer_get_time());
+    if(!set_attenuation(gain.db)){stop_radio(1);return;}
+    gate=acquisition_gate(p.dbm);
+    // 0.6.0 clients only accept lock thresholds up to -82 dBm.
+    if(!extended_lock && gate> -82)gate=-82;
     search.settling=true;
     search.due=esp_timer_get_time()+1800;
 }
@@ -39,7 +44,7 @@ static void search_step(int64_t now) {
         // Avoid signed int8 wrap at the receiver noise floor.
         search.power[search.index++]=db< -127?-127:db;
         if(search.index<POINTS){
-            if(!tune_rx(sweep_frequency(search.index),0)){stop_radio(1);return;}
+            if(!tune_rx(sweep_frequency(search.index),FIRST_AUTO)){stop_radio(1);return;}
             search.due=esp_timer_get_time()+1800;
             return;
         }
@@ -59,15 +64,13 @@ static void search_step(int64_t now) {
     if(!read_reg(0xf4,&raw)){stop_radio(1);return;}
     int db=(int8_t)raw/2-74;
     unsigned end=head;
-    if(db<SEARCH_GATE) {
-        tail=end;
-    } else if(end>tail && has_data(edges+tail,end-tail)){
+    // Preserve pre-trigger edges, including low portions of OOK symbols.
+    if(db+(int)gain.db>=gate && end>tail && has_data(edges+tail,end-tail)){
         // Retain the short burst that triggered the lock, without retuning.
-        gate=SEARCH_GATE;
         rssi=db;
-        uint8_t lock[8]={'L',0,0,0,0,search.profile,(uint8_t)gate,(uint8_t)search.peak.dbm};
+        uint8_t lock[9]={'L',0,0,0,0,search.profile,(uint8_t)gate,(uint8_t)search.peak.dbm,gain.db};
         memcpy(lock+1,&search.peak.khz,4);
-        if(!notify(lock,sizeof lock)){stop_radio(9);return;}
+        if(!notify(lock,extended_lock?9:8)){stop_radio(9);return;}
         mode=1;
         deadline=esp_timer_get_time()+24000000;
         report();
@@ -75,7 +78,7 @@ static void search_step(int64_t now) {
     }
     if(now>=search.due){
         gpio_intr_disable(GDO2);
-        search.profile=(search.profile+1)%PROFILES;
+        if(++search.profile>LAST_AUTO)search.profile=FIRST_AUTO;
         probe();
     }
 }

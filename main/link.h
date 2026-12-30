@@ -61,7 +61,8 @@ static int access_cb(uint16_t conn,uint16_t attr,struct ble_gatt_access_ctxt *ct
     switch(r.b[0]){
     case 'O':expected=37;break;
     case 'W':if(len>5)expected=len;break;
-    case 'A':case 'F':case 'X': case '?':expected=1;break;
+    case 'A':expected=(len==2 && r.b[1]==1)?2:1;break;
+    case 'F':case 'X': case '?':expected=1;break;
     case 'U':if(len>1 && len<=1+MAX_BYTES)expected=len;break;
     case 'V':if(len>HEADER)expected=len;break;
     case 'R':expected=7;break;

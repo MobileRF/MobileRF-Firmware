@@ -63,7 +63,7 @@ static bool radio_init(uint32_t khz,uint8_t profile,uint8_t pa) {
     // 26 MHz crystal. Asynchronous OOK, GDO0 input, no packet engine.
     uint32_t f=((uint64_t)khz*65536+13000)/26000;
     const uint8_t cfg[][2]={
-        {IOCFG0,0x2e},{IOCFG2,0x0d},{0x08,0x32},{CHANNR,0},
+        {0x03,0x07},{IOCFG0,0x2e},{IOCFG2,0x0d},{0x08,0x32},{CHANNR,0},
         {0x0d,f>>16},{0x0e,f>>8},{0x0f,f},
         {0x0b,0x06},{0x10,profile==1?0x8c:0x8a},{0x11,0x83},
         {0x12,profile==2?0x00:profile==3?0x10:0x30},{0x15,0x47},
@@ -116,7 +116,16 @@ static void edge(void *p){
     edges[head]=(gpio_get_level(GDO2)?0:0x8000)|(dt>32767?32767:dt);
     head=next;
 }
-static bool automatic_rx;
+static bool automatic_rx,extended_lock;
+static gain_control_t gain;
+static bool set_attenuation(unsigned db) {
+    // FIFOTHR bits 5:4 only. Never reset the receiver or GDO interrupt.
+    uint8_t old,check;
+    if(!read_reg(0x03,&old))return false;
+    uint8_t value=(old&~0x30u)|((db/6)<<4);
+    return (old==value || write_reg(0x03,value)) &&
+           read_reg(0x03,&check) && check==value;
+}
 static void report(void){
     uint8_t b[20]={'S',mode,(uint8_t)rssi,fault,3};
     uint32_t n=lost;
@@ -142,7 +151,17 @@ static void drain(void){
     if(!read_reg(0xf4,&raw)){stop_radio(1);return;}
     int db=(int8_t)raw/2-74;
     rssi=db< -127?-127:db;
-    if(rssi<gate){
+    if(automatic_rx){
+        unsigned target=gain_target(&gain,rssi,esp_timer_get_time());
+        if(target!=gain.db){
+            if(!set_attenuation(target)){stop_radio(1);return;}
+            gain.db=target;
+            if(extended_lock){
+                uint8_t event[]={'J',target,(uint8_t)rssi};
+                notify(event,sizeof event);
+            }
+        }
+    }else if(rssi<gate){
         tail=head;
         if(stream_open)seq++;
         stream_open=false;
@@ -199,8 +218,10 @@ static void process(request_t *req){
         if(mode){report();return;}
         current_epoch=req->epoch;
         memset(&search,0,sizeof search);
+        extended_lock=req->len==2;
+        search.profile=FIRST_AUTO;
         lost=0;fault=0;rssi=-127;
-        if(!radio_init(sweep_frequency(0),0,0x12) || !transfer(0x34,0,NULL) || !state(0x0d)){
+        if(!radio_init(sweep_frequency(0),FIRST_AUTO,0x12) || !transfer(0x34,0,NULL) || !state(0x0d)){
             stop_radio(1);return;
         }
         automatic_rx=true;

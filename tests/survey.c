@@ -2,6 +2,16 @@
 #include <assert.h>
 #include <string.h>
 int main(void) {
+    assert(acquisition_gate(-92)==-92 && acquisition_gate(-50)==-68);
+    assert(acquisition_gate(-15)==-33);
+    assert(attenuation_for(-40,0)==0 && attenuation_for(-39,0)==6);
+    assert(attenuation_for(-33,0)==12 && attenuation_for(-27,0)==18);
+    assert(attenuation_for(-42,6)==6 && attenuation_for(-45,6)==0);
+    gain_control_t g; gain_start(&g,-60,0);
+    assert(gain_target(&g,-16,1000)==0);
+    g.db=gain_target(&g,-96,100000);assert(g.db==18);
+    assert(gain_target(&g,-48,200000)==18);
+    assert(gain_target(&g,-75,300000)==0);
     int8_t power[POINTS];
     memset(power,-110,sizeof power);
     assert(!next_peak(power).khz);

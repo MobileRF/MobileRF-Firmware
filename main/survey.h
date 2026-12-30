@@ -4,7 +4,7 @@
 #include "bands.h"
 
 // Three separate sweeps at 100 kHz spacing (203 kHz IF bandwidth).
-enum { POINTS=481+771+1491, SEARCH_GATE=-92, PROFILES=4 };
+enum { POINTS=481+771+1491, SEARCH_GATE=-92, FIRST_AUTO=1, LAST_AUTO=3 };
 typedef struct { uint32_t khz; int dbm; } peak_t;
 
 static inline uint32_t sweep_frequency(unsigned i) {
@@ -35,4 +35,39 @@ static inline bool has_data(const uint16_t *v,unsigned n) {
         if(levels==3)return true;
     }
     return false;
+}
+
+// Input-referred dBm. CLOSE_IN_RX attenuates ahead of the RSSI detector.
+// Leave an 18 dB margin below the measured peak during acquisition only.
+static inline int acquisition_gate(int peak) {
+    int threshold=peak-18;
+    return threshold<SEARCH_GATE ? SEARCH_GATE : threshold;
+}
+
+// Nominal attenuation in dB. Five dB hysteresis at each step.
+static inline unsigned attenuation_for(int input,unsigned current) {
+    while(current<18 && input>=-39+(int)current) current+=6;
+    while(current>0 && input< -44+(int)current-6) current-=6;
+    return current;
+}
+
+typedef struct {
+    int peak;
+    int64_t until;
+    unsigned db;
+} gain_control_t;
+
+static inline void gain_start(gain_control_t *g,int dbm,int64_t now) {
+    *g=(gain_control_t){-127,now+100000,attenuation_for(dbm,0)};
+}
+
+// A window peak avoids following individual OOK off symbols.
+static inline unsigned gain_target(gain_control_t *g,int measured,int64_t now) {
+    int input=measured+(int)g->db;
+    if(input>g->peak)g->peak=input;
+    if(now<g->until)return g->db;
+    unsigned next=attenuation_for(g->peak,g->db);
+    g->peak=-127;
+    g->until=now+100000;
+    return next;
 }
