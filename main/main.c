@@ -97,7 +97,7 @@ static bool state(uint8_t expected) {
 }
 
 #include "boot.h"
-#include "bands.h"
+#include "survey.h"
 #define MASK 32767
 static uint16_t edges[MASK+1],seq;
 static volatile unsigned head,tail;
@@ -116,6 +116,7 @@ static void edge(void *p){
     edges[head]=(gpio_get_level(GDO2)?0:0x8000)|(dt>32767?32767:dt);
     head=next;
 }
+static bool automatic_rx;
 static void report(void){
     uint8_t b[20]={'S',mode,(uint8_t)rssi,fault,3};
     uint32_t n=lost;
@@ -127,7 +128,7 @@ static void report(void){
 }
 static void stop_radio(uint8_t error){
     gpio_intr_disable(GDO2);
-    mode=0;fault=error;
+    mode=0;fault=error;automatic_rx=false;
     if(!transfer(0x36,0,NULL)||!state(1)) {
         fault=5;
         puts("CC1101 idle failed, resetting");
@@ -139,7 +140,8 @@ static void stop_radio(uint8_t error){
 static void drain(void){
     uint8_t raw;
     if(!read_reg(0xf4,&raw)){stop_radio(1);return;}
-    rssi=(int8_t)raw/2-74;
+    int db=(int8_t)raw/2-74;
+    rssi=db< -127?-127:db;
     if(rssi<gate){
         tail=head;
         if(stream_open)seq++;
@@ -174,6 +176,7 @@ static void drain(void){
     if(k==4)return;
     if(notify(b,k)){tail=pos;seq++;flushed=now;}
 }
+#include "search.h"
 static void process(request_t *req){
     uint8_t *b=req->b;
     if(req->epoch!=epoch||!secured||!subscribed)return;
@@ -190,6 +193,20 @@ static void process(request_t *req){
             memcpy(packet,b+1,req->len-1);
             deadline=esp_timer_get_time()+1500000;
         }
+        return;
+    }
+    if(*b=='A'){
+        if(mode){report();return;}
+        current_epoch=req->epoch;
+        memset(&search,0,sizeof search);
+        lost=0;fault=0;rssi=-127;
+        if(!radio_init(sweep_frequency(0),0,0x12) || !transfer(0x34,0,NULL) || !state(0x0d)){
+            stop_radio(1);return;
+        }
+        automatic_rx=true;
+        mode=3;
+        search.due=esp_timer_get_time()+1800;
+        report();
         return;
     }
     // Never interpret a legacy arm request ('T') as an immediate start.
@@ -264,6 +281,8 @@ void app_main(void){
         if(mode && (!secured || !subscribed || current_epoch!=epoch)){stop_radio(0);continue;}
         if(mode==2 && now>deadline){stop_radio(3);continue;}
         if(press && mode){stop_radio(0);continue;}
+        if(mode==3 || mode==4)search_step(now);
+        if(mode==1 && automatic_rx && now>=deadline){stop_radio(0);continue;}
         if(mode==1)drain();
         if(mode==2 && now>=next_frame-400){
             if(!state(0x13)){stop_radio(1);continue;}
