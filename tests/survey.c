@@ -4,8 +4,7 @@
 int main(void) {
     int8_t power[POINTS];
     memset(power,-110,sizeof power);
-    peak_t peaks[CANDIDATES];
-    assert(rank_peaks(power,peaks)==0);
+    assert(!next_peak(power).khz);
     for(unsigned i=0;i<POINTS;i++){
         uint32_t f=sweep_frequency(i);
         assert(valid_frequency(f,true));
@@ -15,18 +14,16 @@ int main(void) {
         if(f==915000)power[i]=-60;
     }
     assert(sweep_frequency(POINTS-1)==928000);
-    assert(rank_peaks(power,peaks)==2);
-    assert(peaks[0].khz==433900 && peaks[1].khz==915000);
-    uint16_t v[162*6];
-    uint32_t seed=140;
-    for(unsigned i=0;i<162*6;i++){
-        seed=1664525*seed+1013904223;
-        v[i]=(i%2?0:32768)+(i%162==161?890:((i%162*29)%79>40?280:140))+(seed>>28);
-    }
-    assert(repetition_score(v,162*6)>=95);
-    assert(!repetition_score(v,32));
-    for(unsigned i=0;i<162*6;i++)v[i]=(i%2?0:32768)+150;
-    assert(!repetition_score(v,162*6));
-    for(unsigned i=0;i<162*6;i++){seed=1664525*seed+1013904223;v[i]=(i%2?0:32768)+20+(seed>>22);}
-    assert(repetition_score(v,162*6)<80);
+    assert(next_peak(power).khz==433900);
+    assert(next_peak(power).khz==915000);
+    assert(!next_peak(power).khz);
+    power[0]=SEARCH_GATE;
+    assert(next_peak(power).khz==300000);
+    uint16_t once[]={0x8000|73,513};
+    uint16_t varied[]={27,0x8000|274,189,0x8000|95,901};
+    uint16_t empty[]={0,0x8000};
+    assert(!has_data(empty,2));
+    assert(!has_data(once,1));
+    assert(has_data(once,2));
+    assert(has_data(varied,5));
 }
