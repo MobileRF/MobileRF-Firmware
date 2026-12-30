@@ -97,6 +97,7 @@ static bool state(uint8_t expected) {
 }
 
 #include "boot.h"
+#include "bands.h"
 #define MASK 32767
 static uint16_t edges[MASK+1],seq;
 static volatile unsigned head,tail;
@@ -200,7 +201,7 @@ static void process(request_t *req){
     // TI CC1101 PATABLE, 433 MHz nominal dBm. BLE V indices are append-only.
     //                   -30  -20  -15  -10    0   +5   +7  +10
     static const uint8_t pa[]={0x12,0x0e,0x1d,0x34,0x60,0x84,0xc8,0xc0};
-    if(khz<387000||khz>464000||(rx?b[5]>3:(b[5]>=sizeof(pa)/sizeof(pa[0])||!parse_wave(&wave,b,req->len)))){
+    if(!valid_frequency(khz,rx)||(rx?b[5]>3:(b[5]>=sizeof(pa)/sizeof(pa[0])||!parse_wave(&wave,b,req->len)))){
         stop_radio(2);return;
     }
     current_epoch=epoch;
